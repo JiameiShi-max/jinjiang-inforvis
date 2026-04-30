@@ -3,12 +3,25 @@
 import { useEffect, useRef, useState } from "react";
 import * as d3 from "d3";
 
-export default function NetworkView({ cooc, freq, meta, selectedTag, onSelect }) {
+export default function NetworkView({ cooc, freq, meta, selectedTag, selectedCategory, onSelect }) {
   const svgRef = useRef();
   const wrapRef = useRef();
   const [community, setCommunity] = useState("言情");
   const [threshold, setThreshold] = useState(10);
 
+  // Refs to persist d3 selections across effects
+  const nodeRef = useRef(null);
+  const linkRef = useRef(null);
+  const linksDataRef = useRef([]);
+
+  // ─── P0-3: Auto-switch community when Treemap selects a tag from another category ───
+  useEffect(() => {
+    if (selectedCategory && selectedCategory !== community) {
+      setCommunity(selectedCategory);
+    }
+  }, [selectedCategory]);
+
+  // ─── Effect A: Build graph (no selectedTag dependency — never re-runs on highlight) ───
   useEffect(() => {
     if (!cooc || !freq || !meta) return;
 
@@ -44,6 +57,10 @@ export default function NetworkView({ cooc, freq, meta, selectedTag, onSelect })
         .attr("font-family", "JetBrains Mono, monospace")
         .attr("font-size", 13)
         .text("No edges at this threshold — try lowering the slider");
+      // Clear refs so Effect B doesn't act on stale selections
+      nodeRef.current = null;
+      linkRef.current = null;
+      linksDataRef.current = [];
       return;
     }
 
@@ -114,20 +131,6 @@ export default function NetworkView({ cooc, freq, meta, selectedTag, onSelect })
       .attr("pointer-events", "none")
       .text(d => d.en);
 
-    // ─── Highlight logic ───────────────────────────────────
-    function applyHighlight(tag) {
-      if (tag) {
-        node.attr("opacity", d => d.id === tag ? 1 : 0.2);
-        link.attr("opacity", d =>
-          d.source.id === tag || d.target.id === tag ? 1 : 0.05
-        );
-      } else {
-        node.attr("opacity", 1);
-        link.attr("opacity", 0.6);
-      }
-    }
-    applyHighlight(selectedTag);
-
     // ─── Tooltip ───────────────────────────────────────────
     const tip = d3.select(wrapRef.current).select(".nv-tip");
     node
@@ -162,8 +165,42 @@ export default function NetworkView({ cooc, freq, meta, selectedTag, onSelect })
         .attr("y", d => d.y + 3);
     });
 
+    // ─── Persist selections to refs for Effect B ───────────
+    nodeRef.current = node;
+    linkRef.current = link;
+    linksDataRef.current = links;
+
     return () => simulation.stop();
-  }, [cooc, freq, meta, community, threshold, selectedTag]);
+  }, [cooc, freq, meta, community, threshold]); // ← selectedTag intentionally excluded
+
+  // ─── Effect B: Highlight only — never rebuilds the graph ───────────────────────────
+  useEffect(() => {
+    const node = nodeRef.current;
+    const link = linkRef.current;
+    const links = linksDataRef.current;
+    if (!node || !link) return;
+
+    if (selectedTag) {
+      // Build neighbor set (selected node + its direct neighbors) — P1-4
+      const neighbors = new Set([selectedTag]);
+      links.forEach(l => {
+        const sId = l.source.id ?? l.source;
+        const tId = l.target.id ?? l.target;
+        if (sId === selectedTag) neighbors.add(tId);
+        if (tId === selectedTag) neighbors.add(sId);
+      });
+
+      node.attr("opacity", d => neighbors.has(d.id) ? 1 : 0.15);
+      link.attr("opacity", d => {
+        const sId = d.source.id ?? d.source;
+        const tId = d.target.id ?? d.target;
+        return (sId === selectedTag || tId === selectedTag) ? 1 : 0.05;
+      });
+    } else {
+      node.attr("opacity", 1);
+      link.attr("opacity", 0.6);
+    }
+  }, [selectedTag]);
 
   const categories = ["言情", "纯爱", "百合", "无CP"];
 
