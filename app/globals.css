@@ -1,0 +1,90 @@
+html, body {
+  margin: 0;
+  padding: 0;
+  background: #e8e2d0;
+  color: #1a1a1a;
+  font-family: "Inter Tight", "Helvetica Neue", sans-serif;
+  font-size: 16px;
+  line-height: 1.55;
+  -webkit-font-smoothing: antialiased;
+}
+* { box-sizing: border-box; }
+
+a { color: inherit; }
+
+.page-shell {
+  max-width: 1320px;
+  margin: 0 auto;
+  padding: 32px 24px 60px;
+}
+
+.pre-line {
+  font-family: "JetBrains Mono", monospace;
+  font-size: 11px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: #4a4540;
+  margin-bottom: 8px;
+}
+
+.selected-readout {
+  margin-top: 18px;
+  padding: 14px 16px;
+  background: #1a1a1a;
+  color: #f6f1e6;
+  font-family: "JetBrains Mono", monospace;
+  font-size: 12px;
+  letter-spacing: 0.06em;
+}
+.selected-readout b { color: #fff; }
+.selected-readout i { color: #c9bfa8; font-style: italic; }
+
+.loading {
+  padding: 40px;
+  font-family: "JetBrains Mono", monospace;
+  font-size: 13px;
+  color: #4a4540;
+}
+
+/* ===== Global classes used inside D3-rendered SVG (TreemapView) =====
+ * These live here (not in TreemapView.module.css) because Next.js CSS Modules
+ * do not allow pure :global() selectors. D3 sets className on SVG elements
+ * outside React's scoped-class machinery, so they need to be globally defined.
+ */
+.cat-label {
+  font-family: 'Source Serif 4', Georgia, serif;
+  font-weight: 900; font-size: 14px; letter-spacing: .02em; fill: #fff;
+}
+.cat-sub {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10px; letter-spacing: .12em; text-transform: uppercase; fill: rgba(255,255,255,.78);
+}
+.cat-meta {
+  font-family: 'JetBrains Mono', monospace; font-size: 10px;
+  letter-spacing: .06em; fill: rgba(255,255,255,.95);
+  paint-order: stroke; stroke: rgba(0,0,0,.25); stroke-width: 2px;
+}
+.sc-label {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9.5px; letter-spacing: .14em; fill: #fff; font-weight: 600;
+}
+.tag-en {
+  font-family: 'Source Serif 4', Georgia, serif;
+  font-weight: 600; font-size: 12.5px; fill: #1a1a1a;
+}
+.tag-zh {
+  font-family: 'Source Serif 4', Georgia, serif;
+  font-style: italic; font-size: 11px; fill: #4a4540;
+}
+.tag-val {
+  font-family: 'JetBrains Mono', monospace; font-size: 10px;
+  letter-spacing: .04em; fill: #4a4540;
+}
+
+/* tooltip inner classes (set by D3 / innerHTML) */
+.t-en  { font-family: 'Source Serif 4', Georgia, serif; font-weight: 700; font-size: 16px; }
+.t-zh  { font-family: 'Source Serif 4', Georgia, serif; font-style: italic; font-size: 13px; color: #4a4540; margin-top: 1px; }
+.t-row { font-family: 'JetBrains Mono', monospace; font-size: 11px; margin-top: 8px; display: flex; align-items: center; gap: 6px; }
+.sw    { width: 10px; height: 10px; display: inline-block; }
+.t-val { font-family: 'JetBrains Mono', monospace; font-size: 11px; color: #1a1a1a; margin-top: 4px; letter-spacing: .04em; }
+.t-hint{ font-family: 'JetBrains Mono', monospace; font-size: 10px; color: #D94F5C; margin-top: 6px; letter-spacing: .05em; text-transform: uppercase; }
