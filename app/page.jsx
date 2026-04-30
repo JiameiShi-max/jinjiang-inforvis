@@ -72,21 +72,13 @@ export default function Page() {
             freq={data.freq}
             meta={data.meta}
             selectedTag={selected?.tag || null}
+            selectedCategory={selected?.category || null} 
             onSelect={handleSelect}
           />
-
-
-          <div className="selected-readout">
-            onSelect →&nbsp;
-            {selected ? (
-              <>
-                <b>{selected.tag}</b> · category=<b>{selected.category}</b> · class=
-                <b>{selected.semantic_class}</b>
-              </>
-            ) : (
-              <i>click any tag rectangle…</i>
-            )}
-          </div>
+          <Sidebar 
+            books={data.books} 
+            selected={selected}   
+          />
         </>
       )}
     </main>
