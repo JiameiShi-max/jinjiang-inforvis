@@ -1,11 +1,44 @@
 "use client";
 
+/**
+ * View II · NetworkView (Next.js client component)
+ * ─────────────────────────────────────────────────────────────────────
+ * Force-directed graph of tag co-occurrence within a chosen category.
+ *
+ * Visual encoding:
+ *     • node area  = tag frequency (sqrt scale, 7-34px)
+ *     • node color = semantic class (4-way categorical, shared with Treemap)
+ *     • edge width = co-occurrence count (linear scale, clamped)
+ *
+ * Interactions:
+ *     • hover  → tooltip
+ *     • click  → emits { tag, category, semantic_class } via props.onSelect;
+ *                clicking the active node clears the selection
+ *     • drag   → reposition any node, simulation resumes on release
+ *     • UI     → category chips, min co-count slider
+ *     • selectedTag prop      → highlight node + direct neighbors
+ *     • selectedCategory prop → auto-switch community when Treemap selects a
+ *                               tag from a different audience category
+ *
+ * Implementation notes:
+ *     Effect A builds the graph; Effect B applies highlight only. This split
+ *     prevents the force simulation from restarting every time the user
+ *     clicks a tag — the layout the user has navigated to is preserved.
+ *
+ * Data contract (loaded by parent, passed in):
+ *     cooc : { [category]: [[source_tag, target_tag, count], ...] }
+ *     freq : { [category]: { [tag]: { count, semantic_class, en } } }
+ *     meta : { palette, category_meta, semantic_classes, ... }
+ *
+ * @author Yuehan
+ */
+
 import { useEffect, useRef, useState } from "react";
 import * as d3 from "d3";
 
 export default function NetworkView({ cooc, freq, meta, selectedTag, selectedCategory, onSelect }) {
-  const svgRef = useRef();
-  const wrapRef = useRef();
+  const svgRef = useRef(null);
+  const wrapRef = useRef(null);
   const [community, setCommunity] = useState("言情");
   const [threshold, setThreshold] = useState(10);
 
@@ -14,7 +47,14 @@ export default function NetworkView({ cooc, freq, meta, selectedTag, selectedCat
   const linkRef = useRef(null);
   const linksDataRef = useRef([]);
 
-  // ─── P0-3: Auto-switch community when Treemap selects a tag from another category ───
+  // Click handlers are baked into Effect A's closure (which doesn't re-run on
+  // selectedTag changes — by design, see effect-split fix). We mirror the
+  // current selectedTag into a ref so the toggle check inside click reads the
+  // live value rather than the stale build-time value.
+  const selectedTagRef = useRef(selectedTag);
+  useEffect(() => { selectedTagRef.current = selectedTag; }, [selectedTag]);
+
+  // ─── Auto-switch community when Treemap selects a tag from another category ─
   useEffect(() => {
     if (selectedCategory && selectedCategory !== community) {
       setCommunity(selectedCategory);
@@ -27,7 +67,9 @@ export default function NetworkView({ cooc, freq, meta, selectedTag, selectedCat
 
     const wrap = wrapRef.current;
     const width = wrap.clientWidth || 800;
-    const height = 500;
+    // Adaptive height: narrower columns (in side-by-side layout) get taller
+    // canvas; wide columns stay shorter. Prevents nodes clumping.
+    const height = Math.max(560, Math.min(720, width * 1.05));
 
     const svg = d3.select(svgRef.current);
     svg.selectAll("*").remove();
@@ -57,7 +99,6 @@ export default function NetworkView({ cooc, freq, meta, selectedTag, selectedCat
         .attr("font-family", "JetBrains Mono, monospace")
         .attr("font-size", 13)
         .text("No edges at this threshold — try lowering the slider");
-      // Clear refs so Effect B doesn't act on stale selections
       nodeRef.current = null;
       linkRef.current = null;
       linksDataRef.current = [];
@@ -74,16 +115,29 @@ export default function NetworkView({ cooc, freq, meta, selectedTag, selectedCat
       };
     });
 
-    // ─── Simulation ────────────────────────────────────────
-    const simulation = d3.forceSimulation(nodes)
-      .force("link", d3.forceLink(links).id(d => d.id).distance(60))
-      .force("charge", d3.forceManyBody().strength(-120))
-      .force("center", d3.forceCenter(width / 2, height / 2))
-      .force("collision", d3.forceCollide().radius(d => Math.sqrt(d.value) / 2 + 3));
+    // ─── Radius scale: sqrt mapping for visual area-proportional sizing ─────
+    // Counts vary wildly across categories (GL: ~10-100, BG: ~50-1500), so we
+    // recompute the domain per render. sqrt keeps area roughly proportional
+    // to count while ensuring small nodes stay visible (min 7px) and big
+    // nodes don't dominate (max 34px).
+    const counts = nodes.map(d => d.value);
+    const radiusScale = d3.scaleSqrt()
+      .domain([d3.min(counts) || 1, d3.max(counts) || 1])
+      .range([7, 34]);
+    const radiusOf = d => radiusScale(d.value);
 
-    // ─── Weight scale for edge width ───────────────────────
+    // ─── Simulation: stronger forces + longer links to spread the graph ────
+    const simulation = d3.forceSimulation(nodes)
+      .force("link", d3.forceLink(links).id(d => d.id).distance(95))
+      .force("charge", d3.forceManyBody().strength(-260))
+      .force("center", d3.forceCenter(width / 2, height / 2))
+      .force("collision", d3.forceCollide().radius(d => radiusOf(d) + 4))
+      .force("x", d3.forceX(width / 2).strength(0.04))
+      .force("y", d3.forceY(height / 2).strength(0.04));
+
+    // ─── Edge widths ───────────────────────────────────────
     const maxW = d3.max(links, d => d.weight) || 1;
-    const strokeScale = d3.scaleLinear().domain([threshold, maxW]).range([0.5, 4]).clamp(true);
+    const strokeScale = d3.scaleLinear().domain([threshold, maxW]).range([0.6, 5]).clamp(true);
 
     // ─── Edges ─────────────────────────────────────────────
     const linkG = svg.append("g").attr("class", "links");
@@ -92,17 +146,17 @@ export default function NetworkView({ cooc, freq, meta, selectedTag, selectedCat
       .join("line")
       .attr("stroke", "#c9bfa8")
       .attr("stroke-width", d => strokeScale(d.weight))
-      .attr("stroke-opacity", 0.6);
+      .attr("stroke-opacity", 0.55);
 
     // ─── Nodes ─────────────────────────────────────────────
     const nodeG = svg.append("g").attr("class", "nodes");
     const node = nodeG.selectAll("circle")
       .data(nodes)
       .join("circle")
-      .attr("r", d => Math.max(4, Math.log1p(d.value) * 2.5))
+      .attr("r", radiusOf)
       .attr("fill", d => meta.palette[d.semantic_class] || "#999")
       .attr("stroke", "#fff")
-      .attr("stroke-width", 1)
+      .attr("stroke-width", 1.5)
       .style("cursor", "pointer")
       .call(
         d3.drag()
@@ -117,19 +171,56 @@ export default function NetworkView({ cooc, freq, meta, selectedTag, selectedCat
           })
       )
       .on("click", (event, d) => {
-        onSelect?.({ tag: d.id, category: community, semantic_class: d.semantic_class });
+        // Toggle: re-clicking the active node clears the selection.
+        // Read from ref because this closure was built at graph-render time
+        // and the prop value here is stale.
+        if (selectedTagRef.current === d.id) {
+          onSelect?.(null);
+        } else {
+          onSelect?.({ tag: d.id, category: community, semantic_class: d.semantic_class });
+        }
       });
 
-    // ─── Node labels ───────────────────────────────────────
-    const label = svg.append("g").attr("class", "labels")
-      .selectAll("text")
-      .data(nodes.filter(d => d.value >= 30))   // only label bigger nodes
+    // ─── Labels: show top-N by value rather than absolute threshold ────────
+    // Absolute thresholds (e.g. value >= 30) starve small categories like GL
+    // of any labels at all. Top-N adapts: for any category, the most
+    // important nodes get labeled.
+    // Typography mirrors Treemap's .tag-en / .tag-zh exactly so the two views
+    // read as one design system.
+    const TOP_N = 14;
+    const labelNodes = [...nodes]
+      .sort((a, b) => b.value - a.value)
+      .slice(0, TOP_N);
+
+    const labelG = svg.append("g").attr("class", "labels");
+
+    const labelEn = labelG.selectAll("text.l-en")
+      .data(labelNodes)
       .join("text")
-      .attr("font-size", 9)
-      .attr("font-family", "JetBrains Mono, monospace")
+      .attr("class", "l-en")
+      .attr("font-family", "'Source Serif 4', Georgia, serif")
+      .attr("font-weight", 700)
+      .attr("font-size", 12.5)
       .attr("fill", "#1a1a1a")
       .attr("pointer-events", "none")
+      .attr("paint-order", "stroke")
+      .attr("stroke", "#f6f1e6")
+      .attr("stroke-width", 3.5)
       .text(d => d.en);
+
+    const labelZh = labelG.selectAll("text.l-zh")
+      .data(labelNodes)
+      .join("text")
+      .attr("class", "l-zh")
+      .attr("font-family", "'Source Serif 4', Georgia, serif")
+      .attr("font-style", "italic")
+      .attr("font-size", 11)
+      .attr("fill", "#4a4540")
+      .attr("pointer-events", "none")
+      .attr("paint-order", "stroke")
+      .attr("stroke", "#f6f1e6")
+      .attr("stroke-width", 3)
+      .text(d => d.id);
 
     // ─── Tooltip ───────────────────────────────────────────
     const tip = d3.select(wrapRef.current).select(".nv-tip");
@@ -160,20 +251,23 @@ export default function NetworkView({ cooc, freq, meta, selectedTag, selectedCat
       node
         .attr("cx", d => d.x)
         .attr("cy", d => d.y);
-      label
-        .attr("x", d => d.x + Math.max(4, Math.log1p(d.value) * 2.5) + 2)
-        .attr("y", d => d.y + 3);
+      labelEn
+        .attr("x", d => d.x + radiusOf(d) + 4)
+        .attr("y", d => d.y - 1);
+      labelZh
+        .attr("x", d => d.x + radiusOf(d) + 4)
+        .attr("y", d => d.y + 12);
     });
 
-    // ─── Persist selections to refs for Effect B ───────────
+    // Persist for Effect B
     nodeRef.current = node;
     linkRef.current = link;
     linksDataRef.current = links;
 
     return () => simulation.stop();
-  }, [cooc, freq, meta, community, threshold]); // ← selectedTag intentionally excluded
+  }, [cooc, freq, meta, community, threshold]);
 
-  // ─── Effect B: Highlight only — never rebuilds the graph ───────────────────────────
+  // ─── Effect B: Highlight only — never rebuilds the graph ───────────────
   useEffect(() => {
     const node = nodeRef.current;
     const link = linkRef.current;
@@ -181,7 +275,6 @@ export default function NetworkView({ cooc, freq, meta, selectedTag, selectedCat
     if (!node || !link) return;
 
     if (selectedTag) {
-      // Build neighbor set (selected node + its direct neighbors) — P1-4
       const neighbors = new Set([selectedTag]);
       links.forEach(l => {
         const sId = l.source.id ?? l.source;
@@ -189,7 +282,6 @@ export default function NetworkView({ cooc, freq, meta, selectedTag, selectedCat
         if (sId === selectedTag) neighbors.add(tId);
         if (tId === selectedTag) neighbors.add(sId);
       });
-
       node.attr("opacity", d => neighbors.has(d.id) ? 1 : 0.15);
       link.attr("opacity", d => {
         const sId = d.source.id ?? d.source;
@@ -198,7 +290,7 @@ export default function NetworkView({ cooc, freq, meta, selectedTag, selectedCat
       });
     } else {
       node.attr("opacity", 1);
-      link.attr("opacity", 0.6);
+      link.attr("opacity", 0.55);
     }
   }, [selectedTag]);
 
@@ -207,7 +299,7 @@ export default function NetworkView({ cooc, freq, meta, selectedTag, selectedCat
   return (
     <div style={{
       background: "#f6f1e6", border: "1px solid #c9bfa8",
-      padding: "32px 40px 48px", marginTop: 24, position: "relative"
+      padding: "32px 40px 48px", marginTop: 0, position: "relative"
     }}>
       {/* Header */}
       <div style={{ borderBottom: "1.5px solid #1a1a1a", marginBottom: 24, paddingBottom: 16 }}>
@@ -215,19 +307,19 @@ export default function NetworkView({ cooc, freq, meta, selectedTag, selectedCat
           fontFamily: "JetBrains Mono, monospace", fontSize: 11,
           letterSpacing: ".18em", textTransform: "uppercase",
           color: "#5B7FB5", display: "block", marginBottom: 6
-        }}>View II · Network</span>
+        }}>View II · What goes with what</span>
         <h2 style={{
           fontFamily: "'Source Serif 4', Georgia, serif", fontWeight: 900,
           fontSize: "clamp(24px, 2.8vw, 38px)", lineHeight: 1.05,
           margin: "4px 0 10px", letterSpacing: "-0.015em"
-        }}>How do tags co-occur?</h2>
+        }}>Which tropes travel together?</h2>
         <p style={{
           fontFamily: "'Source Serif 4', Georgia, serif", fontSize: 15,
-          lineHeight: 1.5, maxWidth: 700, color: "#4a4540", margin: 0
+          lineHeight: 1.5, maxWidth: 720, color: "#4a4540", margin: 0
         }}>
-          Each node is a tag; edges connect tags that appear together on the same novel.
-          Node size encodes frequency; color encodes semantic class.
-          Click any node to highlight it across both views.
+          If you're new to web fiction, the fastest way in is to learn the recipe combos.
+          Each node is a tag; thicker edges mean two tags appear on the same novel more often.
+          Click any node to see what it pairs with — and which novels lean on that combo.
         </p>
       </div>
 
@@ -237,7 +329,6 @@ export default function NetworkView({ cooc, freq, meta, selectedTag, selectedCat
         padding: "12px 14px", marginBottom: 16, background: "#efe8d8",
         border: "1px solid #c9bfa8"
       }}>
-        {/* Category chips */}
         <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
           <span style={{
             fontFamily: "JetBrains Mono, monospace", fontSize: 10,
@@ -260,7 +351,6 @@ export default function NetworkView({ cooc, freq, meta, selectedTag, selectedCat
           </div>
         </div>
 
-        {/* Threshold slider */}
         <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
           <span style={{
             fontFamily: "JetBrains Mono, monospace", fontSize: 10,
@@ -276,7 +366,6 @@ export default function NetworkView({ cooc, freq, meta, selectedTag, selectedCat
           </span>
         </div>
 
-        {/* Legend */}
         <div style={{ display: "flex", gap: 16, flexWrap: "wrap", marginLeft: "auto" }}>
           {meta?.semantic_classes?.map(sc => (
             <span key={sc} style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
@@ -292,13 +381,14 @@ export default function NetworkView({ cooc, freq, meta, selectedTag, selectedCat
         </div>
       </div>
 
-      {/* SVG stage */}
+      {/* SVG stage — adaptive height based on container width */}
       <div ref={wrapRef} style={{
         position: "relative", border: "1px solid #1a1a1a",
-        background: "#f6f1e6", height: 500
+        background: "#f6f1e6",
+        aspectRatio: "1 / 1.05",
+        maxHeight: 720, minHeight: 560
       }}>
         <svg ref={svgRef} style={{ width: "100%", height: "100%", display: "block" }} />
-        {/* Tooltip */}
         <div className="nv-tip" style={{
           position: "absolute", display: "none", zIndex: 30, pointerEvents: "none",
           background: "#fff", border: "1px solid #1a1a1a", padding: "10px 14px",

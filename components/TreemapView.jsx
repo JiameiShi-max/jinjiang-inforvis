@@ -24,7 +24,7 @@
  *     freq   : { [category]: { [tag]: { count, semantic_class } } }
  *     meta   : { palette, category_meta, semantic_classes, ... }
  *
- * @author Jiamei
+ * @author Jiamei (View I owner) · Jiamei + Yuehan (data + design system)
  */
 
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -219,15 +219,23 @@ export default function TreemapView({
     const cell = svg.append("g").selectAll("g.cell")
       .data(leaves).enter().append("g").attr("class", "cell")
       .style("cursor", "pointer")
-      .on("click", (e, d) => onSelect({
-        tag: d.data.name,
-        category: d.data.category,
-        semantic_class: d.data.semantic_class,
-      }))
+      .on("click", (e, d) => {
+        // Toggle: clicking the already-selected tile clears the selection
+        if (selectedTag === d.data.name) {
+          onSelect(null);
+        } else {
+          onSelect({
+            tag: d.data.name,
+            category: d.data.category,
+            semantic_class: d.data.semantic_class,
+          });
+        }
+      })
       .on("mousemove", (e, d) => showTip(e, d))
       .on("mouseleave", () => hideTip());
 
     cell.append("rect")
+      .attr("class", "tile")
       .attr("x", (d) => d.x0).attr("y", (d) => d.y0)
       .attr("width", (d) => Math.max(0, d.x1 - d.x0))
       .attr("height", (d) => Math.max(0, d.y1 - d.y0))
@@ -238,15 +246,44 @@ export default function TreemapView({
         const max = d3.max(d.parent.children, (k) => k.data?.value || 0) || 1;
         return 0.40 + 0.45 * (d.data.value / max);
       })
-      .attr("stroke", (d) => {
-        // Match on tag + category so we don't highlight a same-named tag in
-        // a different orientation block (e.g. "sweet" in BG should not also
-        // light up "sweet" in BL when the user clicks the BG one).
-        const isSel = selectedTag === d.data.name;
-        return isSel ? "#1a1a1a" : d.data.color;
-      })
+      .attr("stroke", (d) => d.data.color)
       .attr("stroke-opacity", 0.5)
-      .attr("stroke-width", (d) => (selectedTag === d.data.name ? 2.5 : 0.6));
+      .attr("stroke-width", 0.6);
+
+    // ─── Strong-highlight overlay ──────────────────────────────────────
+    // When a tag is selected, dim every non-matching cell so the chosen
+    // tile pops; outline the chosen tile with a heavy ink stroke and drop
+    // a small marker triangle above it for at-a-glance locatability.
+    if (selectedTag) {
+      cell.select("rect.tile")
+        .attr("fill-opacity", (d) => {
+          const isSel = d.data.name === selectedTag;
+          if (isSel) return 1;
+          // Same semantic_class as the selection? keep at 0.18 so the user
+          // gets a soft sense of "related"; everything else fully muted.
+          const selMatch = leaves.find(l => l.data.name === selectedTag);
+          const sameSC = selMatch && d.data.semantic_class === selMatch.data.semantic_class;
+          return sameSC ? 0.18 : 0.08;
+        })
+        .attr("stroke", (d) => d.data.name === selectedTag ? "#1a1a1a" : d.data.color)
+        .attr("stroke-opacity", (d) => d.data.name === selectedTag ? 1 : 0.15)
+        .attr("stroke-width", (d) => d.data.name === selectedTag ? 4 : 0.6);
+
+      // Marker: small filled triangle at the top-center of the selected tile,
+      // pointing down into the cell. Visible even when the cell itself is tiny.
+      const sel = leaves.find(l => l.data.name === selectedTag);
+      if (sel) {
+        const cx = (sel.x0 + sel.x1) / 2;
+        const top = sel.y0;
+        svg.append("path")
+          .attr("class", "selection-marker")
+          .attr("d", `M ${cx - 6} ${top - 10} L ${cx + 6} ${top - 10} L ${cx} ${top - 1} Z`)
+          .attr("fill", "#1a1a1a")
+          .attr("stroke", "#f6f1e6")
+          .attr("stroke-width", 1.5)
+          .style("pointer-events", "none");
+      }
+    }
 
     cell.append("text")
       .attr("x", (d) => d.x0 + 7).attr("y", (d) => d.y0 + (groupBySC ? 32 : 18))
@@ -278,6 +315,16 @@ export default function TreemapView({
         if (w < 50 || h < 30) return "";
         return d.data.value;
       });
+
+    // Fade non-selected labels in lockstep with the dim mask above so the
+    // chosen tile reads cleanly as "the one".
+    if (selectedTag) {
+      cell.selectAll("text")
+        .attr("opacity", function() {
+          const d = d3.select(this.parentNode).datum();
+          return d.data.name === selectedTag ? 1 : 0.18;
+        });
+    }
 
     // Tooltip helpers
     const tip = d3.select(wrapRef.current).select(`.${styles.tip}`);
@@ -311,13 +358,15 @@ export default function TreemapView({
     <div className={styles["tm-view"]}>
       <header className={styles["tm-header"]}>
         <div className={styles["tm-title-line"]}>
-          <span className={styles.kicker}>View I · Treemap</span>
-          <h2>What lives inside each board?</h2>
+          <span className={styles.kicker}>View I · What's hot</span>
+          <h2>What kinds of stories get readers hooked?</h2>
           <p>
-            5,000 ranked Jinjiang novels split into four orientation categories.
-            Inside each block, every rectangle is a <strong>tag</strong> sized by
-            how many novels carry it. Color encodes one of four <strong>semantic
-            classes</strong>. Hover for details — click any tag to drive the network view.
+            5,000 top-ranked Jinjiang novels, split by audience type — straight romance (BG),
+            boys' love (BL), girls' love (GL), and gen / no-CP. Inside each block, every
+            rectangle is a content <strong>tag</strong> sized by how many novels carry it;
+            color encodes its <strong>semantic class</strong> (emotional tone, plot mechanism,
+            relationship type, setting). Hover for details — click any tag to see who it
+            travels with in the network below.
           </p>
         </div>
       </header>
